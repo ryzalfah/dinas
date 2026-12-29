@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { createClient } from "../../../../lib/supabase/server";
+import { query } from "../../../../lib/mysql";
 import DestinationDeleteButton from "../destination-delete-button";
 
 export const dynamic = "force-dynamic";
@@ -13,13 +13,18 @@ function formatRupiah(value) {
 }
 
 export default async function AdminDestinationsPage() {
-  const supabase = await createClient();
-  const { data: destinations, error } = await supabase
-    .from("destinations")
-    .select("id, slug, name, category, address, ticket_price_adult, ticket_price_child, is_active, created_at")
-    .order("created_at", { ascending: false });
-
-  const destinationList = destinations ?? [];
+  let destinationList = [];
+  let loadError = "";
+  try {
+    destinationList = await query(
+      `SELECT id, slug, name, category, address, ticket_price_adult,
+              ticket_price_child, is_active, created_at
+       FROM destinations
+       ORDER BY created_at DESC`
+    );
+  } catch (error) {
+    loadError = error instanceof Error ? error.message : "Data destinasi gagal dimuat.";
+  }
 
   return (
     <div>
@@ -37,9 +42,9 @@ export default async function AdminDestinationsPage() {
         </Link>
       </div>
 
-      {error && (
+      {loadError && (
         <div role="alert" className="mb-6 rounded-xl border border-[#FDA29B] bg-[#FEF3F2] p-4 text-sm text-[#B42318]">
-          Data destinasi gagal dimuat: {error.message}. Pastikan tabel `public.destinations` dan kebijakan admin sudah dibuat.
+          Data destinasi gagal dimuat: {loadError}. Pastikan schema MySQL sudah diterapkan.
         </div>
       )}
 

@@ -3,12 +3,9 @@
 import Link from "next/link";
 import Image from "next/image";
 import { useActionState, useState } from "react";
-import { createClient } from "../../../lib/supabase/client";
-import { isAdminRole } from "../../../lib/user-roles";
 import { VEHICLE_OPTIONS } from "../../../lib/destination-pricing";
 import { saveDestination } from "./actions";
 
-const DESTINATION_IMAGE_BUCKET = "destination-images";
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
 const ALLOWED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
 const FIELD_CLASS =
@@ -62,53 +59,37 @@ export default function DestinationForm({ destination = null }) {
     }
 
     setIsUploading(true);
-    const uploadedPaths = [];
+    const uploadedUrls = [];
     try {
-      const supabase = createClient();
-      const { data: { user }, error: userError } = await supabase.auth.getUser();
-      if (userError) {
-        throw new Error(`Sesi admin tidak dapat diverifikasi: ${userError.message}`);
-      }
-      if (!user || !isAdminRole(user.app_metadata?.role)) {
-        throw new Error("Hanya akun admin yang dapat mengunggah gambar destinasi.");
-      }
-
       const newImageUrls = [];
       for (const file of files) {
-        const safeFileName = file.name
-          .toLowerCase()
-          .replace(/[^a-z0-9._-]+/g, "-")
-          .replace(/^-+|-+$/g, "") || "destination-image";
-        const filePath = `${user.id}/${crypto.randomUUID()}-${safeFileName}`;
-        const { error: uploadError } = await supabase.storage
-          .from(DESTINATION_IMAGE_BUCKET)
-          .upload(filePath, file, {
-            cacheControl: "3600",
-            contentType: file.type,
-            upsert: false,
-          });
-
-        if (uploadError) {
-          throw new Error(`Foto "${file.name}" gagal diunggah: ${uploadError.message}`);
+        const uploadForm = new FormData();
+        uploadForm.set("kind", "destination");
+        uploadForm.set("file", file);
+        const response = await fetch("/api/uploads", {
+          method: "POST",
+          body: uploadForm,
+        });
+        const result = await response.json();
+        if (!response.ok) {
+          throw new Error(`Foto "${file.name}" gagal diunggah: ${result.error || "Kesalahan server."}`);
         }
-
-        uploadedPaths.push(filePath);
-        const { data } = supabase.storage
-          .from(DESTINATION_IMAGE_BUCKET)
-          .getPublicUrl(filePath);
-        newImageUrls.push(data.publicUrl);
+        uploadedUrls.push(result.url);
+        newImageUrls.push(result.url);
       }
 
       setImageUrls((currentUrls) => [...currentUrls, ...newImageUrls]);
     } catch (error) {
       let message = error instanceof Error ? error.message : "Gambar gagal diunggah.";
-      if (uploadedPaths.length > 0) {
-        const supabase = createClient();
-        const { error: cleanupError } = await supabase.storage
-          .from(DESTINATION_IMAGE_BUCKET)
-          .remove(uploadedPaths);
-        if (cleanupError) {
-          message += ` File unggahan parsial juga gagal dibersihkan: ${cleanupError.message}`;
+      for (const url of uploadedUrls) {
+        const response = await fetch("/api/uploads", {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url }),
+        });
+        if (!response.ok) {
+          const result = await response.json().catch(() => ({}));
+          message += ` File unggahan parsial juga gagal dibersihkan: ${result.error || "Kesalahan server."}`;
         }
       }
       setUploadError(message);

@@ -1,5 +1,5 @@
 import SiteNav from "../site-nav";
-import { requireAuthenticatedUser } from "../../../lib/supabase/require-user";
+import { requireAuthenticatedUser } from "../../../lib/require-user";
 import ProfileForm from "./profile-form";
 
 export const dynamic = "force-dynamic";
@@ -21,14 +21,14 @@ export default async function ProfilePage() {
           </div>
           <ProfileForm
             email={user.email ?? ""}
-            createdAt={user.created_at}
+            createdAt={user.createdAt}
             profile={{
-              fullName: user.user_metadata?.full_name ?? "",
-              phone: user.user_metadata?.phone ?? "",
-              address: user.user_metadata?.address ?? "",
-              city: user.user_metadata?.city ?? "",
-              bio: user.user_metadata?.bio ?? "",
-              avatarUrl: user.user_metadata?.avatar_url ?? user.user_metadata?.picture ?? "",
+              fullName: user.name ?? "",
+              phone: user.phone ?? "",
+              address: user.address ?? "",
+              city: user.city ?? "",
+              bio: user.bio ?? "",
+              avatarUrl: user.image ?? "",
             }}
           />
         </div>

@@ -1,17 +1,13 @@
 import Link from "next/link";
-import { createClient } from "../../../../../lib/supabase/server";
+import { query } from "../../../../../lib/mysql";
 import ExportVisitorData from "../../export-visitor-data";
 
 export const dynamic = "force-dynamic";
 
 export default async function ExportVisitorDataPage() {
-  const supabase = await createClient();
-  const { data: destinations, error } = await supabase
-    .from("destinations")
-    .select("id, name")
-    .order("name", { ascending: true });
-
-  const destinationList = destinations ?? [];
+  const destinationList = await query(
+    "SELECT id, name FROM destinations ORDER BY name ASC"
+  );
 
   return (
     <div>
@@ -24,11 +20,6 @@ export default async function ExportVisitorDataPage() {
           Unduh data bulanan ke Excel dengan susunan kolom yang sama seperti template laporan.
         </p>
       </div>
-      {error && (
-        <div role="alert" className="mb-6 rounded-xl border border-[#FDA29B] bg-[#FEF3F2] p-4 text-sm text-[#B42318]">
-          Daftar destinasi gagal dimuat: {error.message}
-        </div>
-      )}
       <ExportVisitorData
         destinations={destinationList.map(({ id, name }) => ({ id, name }))}
       />

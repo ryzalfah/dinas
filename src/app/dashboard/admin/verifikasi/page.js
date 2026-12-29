@@ -1,4 +1,4 @@
-import { requireAdminUser } from "../../../../lib/supabase/require-admin";
+import { requireAdminUser } from "../../../../lib/require-admin";
 import TicketVerificationForm from "../tiket-verifikasi-form";
 
 export const dynamic = "force-dynamic";

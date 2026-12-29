@@ -9,6 +9,7 @@ const nextConfig = {
       },
       {
         protocol: "https",
+        // Keep support for legacy public image URLs until those files are migrated.
         hostname: "*.supabase.co",
         pathname: "/storage/v1/object/public/**",
       },

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { requireAdminUser } from "../../../lib/supabase/require-admin";
+import { requireAdminUser } from "../../../lib/require-admin";
 import { isSuperAdminRole } from "../../../lib/user-roles";
 
 export default async function AdminDashboardPage({ searchParams }) {
@@ -37,7 +37,7 @@ export default async function AdminDashboardPage({ searchParams }) {
     },
   ].filter((section) => (
     section.href !== "/dashboard/admin/pengguna"
-    || isSuperAdminRole(currentUser.app_metadata?.role)
+    || isSuperAdminRole(currentUser.role)
   ));
 
   return (

@@ -4,7 +4,7 @@ import { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
-import { createClient } from "../../lib/supabase/client";
+import { authClient } from "../../lib/auth-client";
 
 function WaveLogoIcon({ className }) {
   return (
@@ -172,7 +172,7 @@ function AuthPageContent() {
   const isRegister = mode === "register";
   const oauthErrorMessage =
     searchParams.get("error") === "google_auth_failed"
-      ? "Login dengan Google gagal. Silakan coba lagi atau periksa konfigurasi Google di Supabase."
+      ? "Login dengan Google gagal. Silakan coba lagi atau periksa konfigurasi OAuth Google."
       : "";
 
   function getReturnTo() {
@@ -182,12 +182,6 @@ function AuthPageContent() {
       : "/dashboard";
   }
 
-  function getCallbackUrl() {
-    const callbackUrl = new URL("/auth/callback", window.location.origin);
-    callbackUrl.searchParams.set("returnTo", getReturnTo());
-    return callbackUrl.toString();
-  }
-
   async function handleGoogleAuth() {
     setAuthError("");
     setAuthMessage("");
@@ -195,17 +189,16 @@ function AuthPageContent() {
     setIsSubmitting(true);
 
     try {
-      const supabase = createClient();
-      const { error } = await supabase.auth.signInWithOAuth({
+      const { error } = await authClient.signIn.social({
         provider: "google",
-        options: { redirectTo: getCallbackUrl() },
+        callbackURL: getReturnTo(),
       });
       if (error) throw error;
     } catch (error) {
       const message = error instanceof Error ? error.message : "";
       setAuthError(
-        message.includes("provider is not enabled")
-          ? "Login Google belum diaktifkan. Aktifkan provider Google dan tambahkan OAuth Client ID serta Client Secret di pengaturan Supabase."
+        message.toLowerCase().includes("google")
+          ? "Login Google belum tersedia. Periksa Client ID, Client Secret, dan redirect URI Google OAuth di server."
           : message || "Tidak dapat masuk dengan Google."
       );
       setIsSubmitting(false);
@@ -226,27 +219,24 @@ function AuthPageContent() {
 
     setIsSubmitting(true);
     try {
-      const supabase = createClient();
       const email = String(formData.get("email")).trim();
       const password = String(formData.get("password"));
 
       if (isRegister) {
-        const { data, error } = await supabase.auth.signUp({
+        const { error } = await authClient.signUp.email({
+          name: String(formData.get("full_name")).trim(),
           email,
           password,
-          options: {
-            data: { full_name: String(formData.get("full_name")).trim() },
-            emailRedirectTo: getCallbackUrl(),
-          },
+          callbackURL: getReturnTo(),
         });
         if (error) throw error;
 
-        if (!data.session) {
-          setAuthMessage("Pendaftaran berhasil. Silakan cek email untuk mengonfirmasi akun Anda.");
-          return;
-        }
       } else {
-        const { error } = await supabase.auth.signInWithPassword({ email, password });
+        const { error } = await authClient.signIn.email({
+          email,
+          password,
+          callbackURL: getReturnTo(),
+        });
         if (error) throw error;
       }
 
@@ -412,6 +402,9 @@ function AuthPageContent() {
                   <label htmlFor="password" className="text-xs font-semibold tracking-[0.6px] text-[#434652]">
                     Password
                   </label>
+                  <Link href="/auth/forgot-password" className="text-xs font-semibold text-[#003178] hover:underline">
+                    Lupa password?
+                  </Link>
                 </div>
                 <div className="relative">
                   <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2">

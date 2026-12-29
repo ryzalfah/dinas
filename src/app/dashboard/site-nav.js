@@ -2,10 +2,9 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { WaveLogoIcon } from "./icons";
-import { createClient } from "../../lib/supabase/client";
-import { isSupabaseConfigured } from "../../lib/supabase/config";
+import { authClient } from "../../lib/auth-client";
 import { isAdminRole } from "../../lib/user-roles";
 
 const baseLinkClass =
@@ -77,47 +76,17 @@ export default function SiteNav({ ticketHref }) {
   const pathname = usePathname();
   const router = useRouter();
   const [isMenuOpen, setIsMenuOpen] = useState(false);
-  const [user, setUser] = useState(null);
   const [sessionError, setSessionError] = useState("");
-
-  useEffect(() => {
-    if (!isSupabaseConfigured()) return;
-
-    const supabase = createClient();
-    let isMounted = true;
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (!isMounted) return;
-      setUser(session?.user ?? null);
-      setSessionError("");
-    });
-
-    supabase.auth.getUser().then(({ data, error }) => {
-      if (!isMounted) return;
-      if (error && error.name !== "AuthSessionMissingError") {
-        setSessionError(error.message);
-        return;
-      }
-      setUser(data.user);
-    }).catch((error) => {
-      if (isMounted) {
-        setSessionError(error instanceof Error ? error.message : "Gagal memeriksa sesi.");
-      }
-    });
-
-    return () => {
-      isMounted = false;
-      subscription.unsubscribe();
-    };
-  }, []);
+  const { data: session } = authClient.useSession();
+  const user = session?.user ?? null;
 
   async function handleLogout() {
-    const supabase = createClient();
-    const { error } = await supabase.auth.signOut();
+    const { error } = await authClient.signOut();
     if (error) {
       setSessionError(error.message);
       return;
     }
-    setUser(null);
+    setSessionError("");
     router.replace("/dashboard");
     router.refresh();
   }
@@ -127,7 +96,7 @@ export default function SiteNav({ ticketHref }) {
     { href: "/dashboard#destinasi", label: "Destinasi", active: false },
     ...(ticketHref ? [{ href: ticketHref, label: "Pesan Tiket", active: pathname.endsWith("/tiket") }] : []),
     { href: "/dashboard/riwayat", label: "Riwayat Tiket", active: pathname === "/dashboard/riwayat" },
-    ...(isAdminRole(user?.app_metadata?.role)
+    ...(isAdminRole(user?.role)
       ? [{ href: "/dashboard/admin", label: "Admin", active: pathname.startsWith("/dashboard/admin") }]
       : []),
   ];
@@ -228,7 +197,7 @@ export default function SiteNav({ ticketHref }) {
         </nav>
         {sessionError && (
           <p role="status" className="mt-2 text-xs text-white">
-            Sesi Supabase tidak dapat diperiksa: {sessionError}
+            Sesi login tidak dapat diperiksa: {sessionError}
           </p>
         )}
       </div>

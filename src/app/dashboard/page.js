@@ -1,5 +1,5 @@
 import DestinationCatalog from "./catalog-client";
-import { getActiveDestinations } from "../../lib/supabase/destinations";
+import { getActiveDestinations } from "../../lib/destinations";
 
 export const dynamic = "force-dynamic";
 

@@ -1,4 +1,4 @@
-import { requireAuthenticatedUser } from "../../../lib/supabase/require-user";
+import { requireAuthenticatedUser } from "../../../lib/require-user";
 
 export const dynamic = "force-dynamic";
 

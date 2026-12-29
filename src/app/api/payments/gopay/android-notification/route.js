@@ -1,10 +1,8 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { parseQrisNotificationAmounts } from "../../../../../lib/payments/qris";
-import {
-  createSupabaseAdminClient,
-  isSupabaseAdminConfigured,
-} from "../../../../../lib/supabase/admin";
+import { isMysqlConfigured } from "../../../../../lib/mysql";
+import { confirmStaticQrisPayment } from "../../../../../lib/ticket-service";
 
 export const runtime = "nodejs";
 
@@ -35,7 +33,7 @@ export async function POST(request) {
   if (!webhookSecret || webhookSecret.length < 32) {
     return NextResponse.json({ error: "Webhook QRIS belum dikonfigurasi dengan aman." }, { status: 503 });
   }
-  if (!isSupabaseAdminConfigured()) {
+  if (!isMysqlConfigured()) {
     return NextResponse.json({ error: "Layanan pesanan belum dikonfigurasi." }, { status: 503 });
   }
   if (!hasValidSecret(request.headers.get("x-webhook-secret"), webhookSecret)) {
@@ -100,28 +98,22 @@ export async function POST(request) {
   const amounts = parseQrisNotificationAmounts(notificationText);
   if (amounts.length === 0) return NextResponse.json({ status: "ignored" });
 
-  const adminClient = createSupabaseAdminClient();
   const textHash = createHash("sha256").update(notificationText).digest("hex");
   let finalResult = "ignored";
   for (const amount of amounts) {
-    const { data: result, error } = await adminClient.rpc("confirm_static_qris_payment", {
-      p_notification_id: notificationId,
-      p_amount: amount,
-      p_notification_text_hash: textHash,
-    });
-
-    if (error) {
-      console.error("Static QRIS notification processing failed:", error.message);
+    try {
+      const result = await confirmStaticQrisPayment(notificationId, amount, textHash);
+      if (result === "paid") {
+        finalResult = result;
+        break;
+      }
+      if (result === "duplicate") {
+        finalResult = result;
+        break;
+      }
+    } catch (error) {
+      console.error("Static QRIS notification processing failed:", error);
       return NextResponse.json({ error: "Notifikasi pembayaran gagal diproses." }, { status: 500 });
-    }
-
-    if (result === "paid") {
-      finalResult = "paid";
-      break;
-    }
-    if (result === "duplicate") {
-      finalResult = "duplicate";
-      break;
     }
   }
 

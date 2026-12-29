@@ -1,22 +1,20 @@
+import { headers } from "next/headers";
 import * as XLSX from "xlsx";
 import { createDailyReportMonthReport } from "../../../../../lib/daily-report-template";
-import { createClient } from "../../../../../lib/supabase/server";
+import { auth } from "../../../../../lib/auth";
+import { query } from "../../../../../lib/mysql";
 import { isAdminRole } from "../../../../../lib/user-roles";
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MONTH_PATTERN = /^(\d{4})-(\d{2})$/;
 
 export async function GET(request) {
-  const supabase = await createClient();
-  const {
-    data: { user },
-    error: authError,
-  } = await supabase.auth.getUser();
+  const session = await auth.api.getSession({ headers: await headers() });
 
-  if (authError || !user) {
+  if (!session?.user) {
     return Response.json({ error: "Sesi admin tidak valid. Silakan masuk kembali." }, { status: 401 });
   }
-  if (!isAdminRole(user.app_metadata?.role)) {
+  if (!isAdminRole(session.user.role)) {
     return Response.json({ error: "Anda tidak memiliki akses untuk mengekspor laporan." }, { status: 403 });
   }
 
@@ -37,39 +35,27 @@ export async function GET(request) {
   const monthIndex = monthNumber - 1;
   const startDate = `${month}-01`;
   const endDate = new Date(Date.UTC(year, monthNumber, 1)).toISOString().slice(0, 10);
-  const [
-    { data: destination, error: destinationError },
-    { data: visitorCounts, error: visitorCountsError },
-  ] = await Promise.all([
-    supabase
-      .from("destinations")
-      .select("slug")
-      .eq("id", destinationId)
-      .maybeSingle(),
-    supabase
-      .from("visitor_counts")
-      .select("visit_date, visitor_count, report_data")
-      .eq("destination_id", destinationId)
-      .gte("visit_date", startDate)
-      .lt("visit_date", endDate)
-      .order("visit_date", { ascending: true }),
+  const [destinations, visitorCounts] = await Promise.all([
+    query("SELECT slug FROM destinations WHERE id = ? LIMIT 1", [destinationId]),
+    query(
+      `SELECT DATE_FORMAT(visit_date, '%Y-%m-%d') AS visit_date,
+              visitor_count, report_data
+       FROM visitor_counts
+       WHERE destination_id = ? AND visit_date >= ? AND visit_date < ?
+       ORDER BY visit_date ASC`,
+      [destinationId, startDate, endDate]
+    ),
   ]);
-
-  if (destinationError) {
-    return Response.json({ error: `Destinasi gagal dimuat: ${destinationError.message}` }, { status: 500 });
-  }
+  const destination = destinations[0];
   if (!destination) {
     return Response.json({ error: "Destinasi yang dipilih tidak ditemukan." }, { status: 404 });
-  }
-  if (visitorCountsError) {
-    return Response.json({ error: `Data pengunjung gagal dimuat: ${visitorCountsError.message}` }, { status: 500 });
   }
 
   const workbook = createDailyReportMonthReport(
     XLSX,
     year,
     monthIndex,
-    visitorCounts ?? []
+    visitorCounts
   );
   const file = XLSX.write(workbook, { type: "array", bookType: "xlsx" });
   const filename = `laporan-pengunjung-${destination.slug}-${month}.xlsx`;

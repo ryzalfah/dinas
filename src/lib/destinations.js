@@ -1,17 +1,19 @@
 import "server-only";
 
-import { createClient } from "./server";
-import { getVehiclePrices } from "../destination-pricing";
-import { predictVisitorsNextWeek } from "../visitor-forecast";
+import { query } from "./mysql";
+import { getVehiclePrices } from "./destination-pricing";
+import { predictVisitorsNextWeek } from "./visitor-forecast";
 
 const DESTINATION_COLUMNS =
   "id, slug, name, category, description, address, image_url, image_urls, ticket_price_adult, ticket_price_child, vehicle_prices, contact_phone, contact_email, facebook_url, instagram_url, tiktok_url, opening_hours, facilities, is_active";
 
 export function mapDestinationRecord(record) {
+  const imageUrls = parseJson(record.image_urls, []);
+  const vehiclePrices = parseJson(record.vehicle_prices, []);
+  const facilities = parseJson(record.facilities, []);
   const category = record.category || "Wisata";
-  const facilities = Array.isArray(record.facilities) ? record.facilities : [];
-  const images = Array.isArray(record.image_urls) && record.image_urls.length > 0
-    ? record.image_urls
+  const images = Array.isArray(imageUrls) && imageUrls.length > 0
+    ? imageUrls
     : record.image_url
       ? [record.image_url]
       : [];
@@ -32,7 +34,7 @@ export function mapDestinationRecord(record) {
       anak: record.ticket_price_child,
       balita: 0,
     },
-    vehiclePrices: getVehiclePrices(record.vehicle_prices),
+    vehiclePrices: getVehiclePrices(vehiclePrices),
     facilities,
     facilitiesLengkap: [],
     contact: {
@@ -51,51 +53,47 @@ export function mapDestinationRecord(record) {
   };
 }
 
-export async function getActiveDestinations() {
-  const supabase = await createClient();
-  const { data, error } = await supabase
-    .from("destinations")
-    .select(DESTINATION_COLUMNS)
-    .eq("is_active", true)
-    .order("name", { ascending: true });
-
-  if (error) {
-    throw new Error(`Data destinasi gagal dimuat: ${error.message}`);
+function parseJson(value, fallback) {
+  if (typeof value !== "string") return value ?? fallback;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return fallback;
   }
+}
 
-  return (data ?? []).map(mapDestinationRecord);
+export async function getActiveDestinations() {
+  const records = await query(
+    `SELECT ${DESTINATION_COLUMNS}
+     FROM destinations
+     WHERE is_active = TRUE
+     ORDER BY name ASC`
+  );
+  return records.map(mapDestinationRecord);
 }
 
 export async function getActiveDestinationBySlug(slug) {
-  const supabase = await createClient();
-  const { data, error } = await supabase
-    .from("destinations")
-    .select(DESTINATION_COLUMNS)
-    .eq("slug", slug)
-    .eq("is_active", true)
-    .maybeSingle();
-
-  if (error) {
-    throw new Error(`Data destinasi gagal dimuat: ${error.message}`);
-  }
-
-  return data ? mapDestinationRecord(data) : null;
+  const records = await query(
+    `SELECT ${DESTINATION_COLUMNS}
+     FROM destinations
+     WHERE slug = ? AND is_active = TRUE
+     LIMIT 1`,
+    [slug]
+  );
+  return records[0] ? mapDestinationRecord(records[0]) : null;
 }
 
 export async function getVisitorForecast(destinationId) {
-  const supabase = await createClient();
-  const { data, error } = await supabase
-    .from("visitor_counts")
-    .select("visit_date, visitor_count")
-    .eq("destination_id", destinationId)
-    .order("visit_date", { ascending: true });
-
-  if (error) {
-    throw new Error(`Data historis pengunjung gagal dimuat: ${error.message}`);
-  }
+  const records = await query(
+    `SELECT DATE_FORMAT(visit_date, '%Y-%m-%d') AS visit_date, visitor_count
+     FROM visitor_counts
+     WHERE destination_id = ?
+     ORDER BY visit_date ASC`,
+    [destinationId]
+  );
 
   return predictVisitorsNextWeek(
-    (data ?? []).map((record) => ({
+    records.map((record) => ({
       date: record.visit_date,
       visitor_count: record.visitor_count,
     }))

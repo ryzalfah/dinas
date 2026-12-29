@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { createClient } from "../../../lib/supabase/client";
 
 const MAX_AVATAR_SIZE = 2 * 1024 * 1024;
 const ALLOWED_AVATAR_TYPES = ["image/jpeg", "image/png", "image/webp"];
@@ -75,46 +74,49 @@ export default function ProfileForm({ email, createdAt, profile }) {
         throw new Error("Nama lengkap wajib diisi.");
       }
 
-      const supabase = createClient();
-      const {
-        data: { user },
-        error: userError,
-      } = await supabase.auth.getUser();
-
-      if (userError) throw userError;
-      if (!user) throw new Error("Sesi login tidak ditemukan. Silakan masuk kembali.");
-
       let nextAvatarUrl = avatarUrl;
       if (avatarFile) {
-        const { error: uploadError } = await supabase.storage
-          .from("avatars")
-          .upload(`${user.id}/avatar`, avatarFile, {
-            cacheControl: "3600",
-            contentType: avatarFile.type,
-            upsert: true,
-          });
-
-        if (uploadError) {
-          throw new Error(`Foto profil gagal diunggah: ${uploadError.message}`);
+        const uploadForm = new FormData();
+        uploadForm.set("kind", "avatar");
+        uploadForm.set("file", avatarFile);
+        const uploadResponse = await fetch("/api/uploads", {
+          method: "POST",
+          body: uploadForm,
+        });
+        const uploadResult = await uploadResponse.json();
+        if (!uploadResponse.ok) {
+          throw new Error(uploadResult.error || "Foto profil gagal diunggah.");
         }
-
-        const { data } = supabase.storage.from("avatars").getPublicUrl(`${user.id}/avatar`);
-        nextAvatarUrl = data.publicUrl;
+        nextAvatarUrl = uploadResult.url;
       }
 
-      const { error: updateError } = await supabase.auth.updateUser({
-        data: {
-          ...user.user_metadata,
-          full_name: form.fullName.trim(),
+      const updateResponse = await fetch("/api/profile", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: form.fullName.trim(),
           phone: form.phone.trim(),
           address: form.address.trim(),
           city: form.city.trim(),
           bio: form.bio.trim(),
-          avatar_url: nextAvatarUrl,
-        },
+          image: nextAvatarUrl,
+        }),
       });
+      const updateResult = await updateResponse.json();
+      if (!updateResponse.ok) {
+        throw new Error(updateResult.error || "Profil gagal diperbarui.");
+      }
 
-      if (updateError) throw updateError;
+      if (avatarFile && avatarUrl.startsWith("/api/uploads/avatars/")) {
+        const deleteResponse = await fetch("/api/uploads", {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url: avatarUrl }),
+        });
+        if (!deleteResponse.ok) {
+          setError("Profil diperbarui, tetapi foto profil lama gagal dibersihkan.");
+        }
+      }
 
       setAvatarUrl(nextAvatarUrl);
       setAvatarFile(null);

@@ -1,6 +1,6 @@
 import TicketBookingClientPage from "./booking-client";
-import { requireAuthenticatedUser } from "../../../../../lib/supabase/require-user";
-import { getActiveDestinationBySlug } from "../../../../../lib/supabase/destinations";
+import { requireAuthenticatedUser } from "../../../../../lib/require-user";
+import { getActiveDestinationBySlug } from "../../../../../lib/destinations";
 import { notFound } from "next/navigation";
 
 export const dynamic = "force-dynamic";

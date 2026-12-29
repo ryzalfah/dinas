@@ -1,24 +1,28 @@
-import { createClient } from "../../../../lib/supabase/server";
-import { requireAdminUser } from "../../../../lib/supabase/require-admin";
+import { query } from "../../../../lib/mysql";
+import { requireAdminUser } from "../../../../lib/require-admin";
+import { expireStaticQrisOrders } from "../../../../lib/ticket-service";
 import AdminPaymentManager from "../payment-manager";
 
 export const dynamic = "force-dynamic";
 
 export default async function AdminPaymentsPage() {
   await requireAdminUser("/dashboard/admin/pembayaran");
-  const supabase = await createClient();
-  const { data: orders, error } = await supabase
-    .from("ticket_orders")
-    .select(
-      "id, order_id, destination_name, buyer_name, visit_date, total_amount, payment_status, provider_payment_type, payment_expires_at, created_at, manual_payment_confirmed_at, manual_payment_confirmation_note, manual_payment_reference"
-    )
-    .order("created_at", { ascending: false })
-    .limit(100);
-
-  if (error) {
+  let orders;
+  try {
+    await expireStaticQrisOrders();
+    orders = await query(
+      `SELECT id, order_id, destination_name, buyer_name, visit_date,
+              total_amount, payment_status, provider_payment_type,
+              payment_expires_at, created_at, manual_payment_confirmed_at,
+              manual_payment_confirmation_note, manual_payment_reference
+       FROM ticket_orders
+       ORDER BY created_at DESC
+       LIMIT 100`
+    );
+  } catch (error) {
     return (
       <div role="alert" className="rounded-xl border border-[#FDA29B] bg-[#FEF3F2] p-4 text-sm text-[#B42318]">
-        Daftar pembayaran gagal dimuat: {error.message}. Pastikan skema pembayaran admin sudah diterapkan.
+        Daftar pembayaran gagal dimuat: {error instanceof Error ? error.message : "Kesalahan database."}
       </div>
     );
   }

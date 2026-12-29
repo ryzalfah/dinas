@@ -3,7 +3,7 @@ import DestinationDetailPage from "./detail-client";
 import {
   getActiveDestinationBySlug,
   getVisitorForecast,
-} from "../../../../lib/supabase/destinations";
+} from "../../../../lib/destinations";
 
 export const dynamic = "force-dynamic";
 

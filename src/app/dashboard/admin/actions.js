@@ -1,14 +1,15 @@
 "use server";
 
+import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
-import { createClient } from "../../../lib/supabase/server";
-import { requireAdminUser } from "../../../lib/supabase/require-admin";
-import { requireSuperAdminUser } from "../../../lib/supabase/require-super-admin";
-import { createSupabaseAdminClient, listSupabaseUsers } from "../../../lib/supabase/admin";
+import { query, withMysqlTransaction } from "../../../lib/mysql";
+import { requireAdminUser } from "../../../lib/require-admin";
+import { requireSuperAdminUser } from "../../../lib/require-super-admin";
 import { VEHICLE_OPTIONS } from "../../../lib/destination-pricing";
 import { MIN_VISITOR_HISTORY_DAYS } from "../../../lib/visitor-workbook";
 import { USER_ROLES } from "../../../lib/user-roles";
 import { createDynamicQrisPayload } from "../../../lib/payments/qris";
+import { confirmManualTicketPayment } from "../../../lib/ticket-service";
 
 const DESTINATIONS_PATH = "/dashboard/admin/destinasi";
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -87,14 +88,20 @@ function parseDestination(formData) {
     if (typeof imageUrl !== "string") {
       throw new Error("Daftar foto tidak valid.");
     }
-    let parsedImageUrl;
-    try {
-      parsedImageUrl = new URL(imageUrl);
-    } catch {
-      throw new Error("URL foto tidak valid.");
-    }
-    if (!["http:", "https:"].includes(parsedImageUrl.protocol)) {
-      throw new Error("URL foto harus menggunakan HTTP atau HTTPS.");
+    if (imageUrl.startsWith("/api/uploads/destinations/")) {
+      if (!/^\/api\/uploads\/destinations\/[A-Za-z0-9_-]{1,36}\/[0-9a-f-]{36}\.webp$/i.test(imageUrl)) {
+        throw new Error("URL foto destinasi lokal tidak valid.");
+      }
+    } else {
+      let parsedImageUrl;
+      try {
+        parsedImageUrl = new URL(imageUrl);
+      } catch {
+        throw new Error("URL foto tidak valid.");
+      }
+      if (!["http:", "https:"].includes(parsedImageUrl.protocol)) {
+        throw new Error("URL foto harus menggunakan HTTP atau HTTPS.");
+      }
     }
   }
 
@@ -166,55 +173,83 @@ export async function saveDestination(_previousState, formData) {
     return { error: "ID destinasi tidak valid." };
   }
 
-  let adminClient;
+  let savedDestinationId;
   try {
-    adminClient = createSupabaseAdminClient();
-  } catch (error) {
-    return { error: error instanceof Error ? error.message : "Supabase admin belum dikonfigurasi." };
-  }
+    savedDestinationId = await withMysqlTransaction(async (connection) => {
+      const values = [
+        destination.slug,
+        destination.name,
+        destination.category,
+        destination.description,
+        destination.address,
+        destination.image_url,
+        JSON.stringify(destination.image_urls),
+        destination.ticket_price_adult,
+        destination.ticket_price_child,
+        JSON.stringify(destination.vehicle_prices),
+        destination.contact_phone,
+        destination.contact_email,
+        destination.facebook_url,
+        destination.instagram_url,
+        destination.tiktok_url,
+        destination.opening_hours,
+        JSON.stringify(destination.facilities),
+        destination.is_active,
+      ];
+      const destinationId = id || randomUUID();
 
-  const supabase = await createClient();
-  const query = id
-    ? supabase.from("destinations").update(destination).eq("id", id).select("id").maybeSingle()
-    : supabase.from("destinations").insert(destination).select("id").single();
-  const { data: savedDestination, error } = await query;
-
-  if (error) {
-    return { error: `Destinasi gagal disimpan: ${error.message}` };
-  }
-  if (!savedDestination) {
-    return { error: "Destinasi tidak ditemukan atau tidak dapat diperbarui." };
-  }
-
-  const settingsResult = qrisStaticPayload
-    ? await adminClient
-        .from("destination_payment_settings")
-        .upsert(
-          {
-            destination_id: savedDestination.id,
-            qris_static_payload: qrisStaticPayload,
-            updated_by: currentUser.id,
-            updated_at: new Date().toISOString(),
-          },
-          { onConflict: "destination_id" }
-        )
-    : await adminClient
-        .from("destination_payment_settings")
-        .delete()
-        .eq("destination_id", savedDestination.id);
-
-  if (settingsResult.error) {
-    if (!id) {
-      const { error: cleanupError } = await supabase
-        .from("destinations")
-        .delete()
-        .eq("id", savedDestination.id);
-      if (cleanupError) {
-        console.error("New destination cleanup failed after QRIS save error:", cleanupError.message);
+      if (id) {
+        const [existing] = await connection.execute(
+          "SELECT id FROM destinations WHERE id = ? LIMIT 1 FOR UPDATE",
+          [id]
+        );
+        if (existing.length === 0) return null;
+        await connection.execute(
+          `UPDATE destinations
+           SET slug = ?, name = ?, category = ?, description = ?, address = ?,
+               image_url = ?, image_urls = ?, ticket_price_adult = ?,
+               ticket_price_child = ?, vehicle_prices = ?, contact_phone = ?,
+               contact_email = ?, facebook_url = ?, instagram_url = ?,
+               tiktok_url = ?, opening_hours = ?, facilities = ?, is_active = ?
+           WHERE id = ?`,
+          [...values, id]
+        );
+      } else {
+        await connection.execute(
+          `INSERT INTO destinations (
+             id, slug, name, category, description, address, image_url, image_urls,
+             ticket_price_adult, ticket_price_child, vehicle_prices, contact_phone,
+             contact_email, facebook_url, instagram_url, tiktok_url, opening_hours,
+             facilities, is_active
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [destinationId, ...values]
+        );
       }
-    }
-    console.error("Destination QRIS settings could not be saved:", settingsResult.error.message);
-    return { error: "Destinasi tersimpan, tetapi pengaturan QRIS gagal disimpan. Pastikan migrasi pembayaran admin sudah diterapkan lalu coba lagi." };
+
+      if (qrisStaticPayload) {
+        await connection.execute(
+          `INSERT INTO destination_payment_settings
+             (destination_id, qris_static_payload, updated_by)
+           VALUES (?, ?, ?)
+           ON DUPLICATE KEY UPDATE
+             qris_static_payload = VALUES(qris_static_payload),
+             updated_by = VALUES(updated_by)`,
+          [destinationId, qrisStaticPayload, currentUser.id]
+        );
+      } else {
+        await connection.execute(
+          "DELETE FROM destination_payment_settings WHERE destination_id = ?",
+          [destinationId]
+        );
+      }
+      return destinationId;
+    });
+  } catch (error) {
+    console.error("Destination save failed:", error);
+    return { error: `Destinasi gagal disimpan: ${error instanceof Error ? error.message : "Kesalahan database."}` };
+  }
+  if (!savedDestinationId) {
+    return { error: "Destinasi tidak ditemukan atau tidak dapat diperbarui." };
   }
 
   revalidatePath(DESTINATIONS_PATH);
@@ -238,24 +273,12 @@ export async function confirmTicketPayment(_previousState, formData) {
     return { error: "Referensi transaksi maksimal 200 karakter." };
   }
 
-  let adminClient;
-  try {
-    adminClient = createSupabaseAdminClient();
-  } catch (error) {
-    return { error: error instanceof Error ? error.message : "Supabase admin belum dikonfigurasi." };
-  }
-
-  const { data: result, error } = await adminClient.rpc("confirm_ticket_payment_manually", {
-    p_ticket_order_id: orderId,
-    p_admin_id: currentUser.id,
-    p_confirmation_note: confirmationNote,
-    p_payment_reference: paymentReference || null,
-  });
-
-  if (error) {
-    console.error("Manual ticket payment confirmation failed:", error.message);
-    return { error: "Konfirmasi pembayaran gagal disimpan." };
-  }
+  const result = await confirmManualTicketPayment(
+    orderId,
+    currentUser.id,
+    confirmationNote,
+    paymentReference
+  );
   if (result === "not_found") {
     return { error: "Pesanan tidak ditemukan." };
   }
@@ -283,12 +306,9 @@ export async function deleteDestination(_previousState, formData) {
     return { error: "ID destinasi tidak valid." };
   }
 
-  const supabase = await createClient();
-  const { error } = await supabase.from("destinations").delete().eq("id", id);
-
-  if (error) {
-    return { error: `Destinasi gagal dihapus: ${error.message}` };
-  }
+  const [existing] = await query("SELECT id FROM destinations WHERE id = ? LIMIT 1", [id]);
+  if (!existing) return { error: "Destinasi tidak ditemukan." };
+  await query("DELETE FROM destinations WHERE id = ?", [id]);
 
   revalidatePath(DESTINATIONS_PATH);
   revalidatePath("/dashboard");
@@ -338,32 +358,27 @@ export async function importVisitorCounts(_previousState, formData) {
     return { error: `Data harus memiliki minimal ${MIN_VISITOR_HISTORY_DAYS} tanggal berbeda.` };
   }
 
-  const supabase = await createClient();
-  const { data: destination, error: destinationError } = await supabase
-    .from("destinations")
-    .select("slug")
-    .eq("id", destinationId)
-    .maybeSingle();
-
-  if (destinationError) {
-    return { error: `Destinasi gagal diverifikasi: ${destinationError.message}` };
-  }
+  const [destination] = await query(
+    "SELECT slug FROM destinations WHERE id = ? LIMIT 1",
+    [destinationId]
+  );
   if (!destination) {
     return { error: "Destinasi yang dipilih tidak ditemukan." };
   }
 
-  const records = dates.map((date) => ({
-    destination_id: destinationId,
-    visit_date: date,
-    visitor_count: rowsByDate.get(date),
-  }));
-  const { error } = await supabase
-    .from("visitor_counts")
-    .upsert(records, { onConflict: "destination_id,visit_date" });
-
-  if (error) {
-    return { error: `Data pengunjung gagal disimpan: ${error.message}` };
-  }
+  const records = dates.map((date) => [destinationId, date, rowsByDate.get(date)]);
+  await withMysqlTransaction(async (connection) => {
+    for (let offset = 0; offset < records.length; offset += 500) {
+      const batch = records.slice(offset, offset + 500);
+      const placeholders = batch.map(() => "(?, ?, ?)").join(", ");
+      await connection.execute(
+        `INSERT INTO visitor_counts (destination_id, visit_date, visitor_count)
+         VALUES ${placeholders}
+         ON DUPLICATE KEY UPDATE visitor_count = VALUES(visitor_count)`,
+        batch.flat()
+      );
+    }
+  });
 
   revalidatePath(DESTINATIONS_PATH);
   revalidatePath("/dashboard");
@@ -445,35 +460,23 @@ export async function saveManualVisitorCount(_previousState, formData) {
     return { error: "Keterangan maksimal 2.000 karakter." };
   }
 
-  const supabase = await createClient();
-  const { data: destination, error: destinationError } = await supabase
-    .from("destinations")
-    .select("slug")
-    .eq("id", destinationId)
-    .maybeSingle();
-
-  if (destinationError) {
-    return { error: `Destinasi gagal diverifikasi: ${destinationError.message}` };
-  }
+  const [destination] = await query(
+    "SELECT slug FROM destinations WHERE id = ? LIMIT 1",
+    [destinationId]
+  );
   if (!destination) {
     return { error: "Destinasi yang dipilih tidak ditemukan." };
   }
 
-  const { error } = await supabase
-    .from("visitor_counts")
-    .upsert(
-      {
-        destination_id: destinationId,
-        visit_date: visitDate,
-        visitor_count: visitorCount,
-        report_data: reportData,
-      },
-      { onConflict: "destination_id,visit_date" }
-    );
-
-  if (error) {
-    return { error: `Data pengunjung gagal disimpan: ${error.message}` };
-  }
+  await query(
+    `INSERT INTO visitor_counts
+       (destination_id, visit_date, visitor_count, report_data)
+     VALUES (?, ?, ?, ?)
+     ON DUPLICATE KEY UPDATE
+       visitor_count = VALUES(visitor_count),
+       report_data = VALUES(report_data)`,
+    [destinationId, visitDate, visitorCount, JSON.stringify(reportData)]
+  );
 
   revalidatePath(DESTINATIONS_PATH);
   revalidatePath("/dashboard");
@@ -487,7 +490,7 @@ export async function setUserRole(_previousState, formData) {
   const role = getText(formData, "role");
   const allowedRoles = Object.values(USER_ROLES);
 
-  if (!UUID_PATTERN.test(userId)) {
+  if (!/^[A-Za-z0-9_-]{1,36}$/.test(userId)) {
     return { error: "ID akun tidak valid." };
   }
   if (!allowedRoles.includes(role)) {
@@ -497,53 +500,39 @@ export async function setUserRole(_previousState, formData) {
     return { error: "Role akun Anda sendiri tidak dapat diubah dari halaman ini." };
   }
 
-  let supabase;
+  let userData;
   try {
-    supabase = createSupabaseAdminClient();
+    userData = await withMysqlTransaction(async (connection) => {
+      const [superAdmins] = await connection.execute(
+        "SELECT id FROM `user` WHERE role = ? FOR UPDATE",
+        [USER_ROLES.superAdmin]
+      );
+      const [users] = await connection.execute(
+        "SELECT id, email, role FROM `user` WHERE id = ? LIMIT 1 FOR UPDATE",
+        [userId]
+      );
+      if (users.length === 0) return { error: "Akun yang dipilih tidak ditemukan." };
+      if (
+        users[0].role === USER_ROLES.superAdmin
+        && role !== USER_ROLES.superAdmin
+        && superAdmins.length <= 1
+      ) {
+        return { error: "Role super admin terakhir tidak dapat dicabut. Tetapkan super admin lain terlebih dahulu." };
+      }
+
+      await connection.execute(
+        "UPDATE `user` SET role = ? WHERE id = ?",
+        [role, userId]
+      );
+      return { email: users[0].email };
+    });
   } catch (error) {
-    return { error: error instanceof Error ? error.message : "Supabase Admin API belum dikonfigurasi." };
+    console.error("User role update failed:", error);
+    return { error: `Role akun gagal diperbarui: ${error instanceof Error ? error.message : "Kesalahan database."}` };
   }
-
-  const { data: userData, error: userError } = await supabase.auth.admin.getUserById(userId);
-  if (userError) {
-    return { error: `Akun gagal diverifikasi: ${userError.message}` };
-  }
-  if (!userData.user) {
-    return { error: "Akun yang dipilih tidak ditemukan." };
-  }
-
-  const currentRole = userData.user.app_metadata?.role;
-  if (currentRole === USER_ROLES.superAdmin && role !== USER_ROLES.superAdmin) {
-    let users;
-    try {
-      users = await listSupabaseUsers();
-    } catch (error) {
-      return { error: error instanceof Error ? error.message : "Role super admin tidak dapat diverifikasi." };
-    }
-
-    const superAdminCount = users.filter(
-      (user) => user.app_metadata?.role === USER_ROLES.superAdmin
-    ).length;
-    if (superAdminCount <= 1) {
-      return { error: "Role super admin terakhir tidak dapat dicabut. Tetapkan super admin lain terlebih dahulu." };
-    }
-  }
-
-  const appMetadata = { ...userData.user.app_metadata };
-  if (role === USER_ROLES.user) {
-    delete appMetadata.role;
-  } else {
-    appMetadata.role = role;
-  }
-
-  const { error } = await supabase.auth.admin.updateUserById(userId, {
-    app_metadata: appMetadata,
-  });
-  if (error) {
-    return { error: `Role akun gagal diperbarui: ${error.message}` };
-  }
+  if (userData.error) return userData;
 
   revalidatePath(DESTINATIONS_PATH);
   revalidatePath("/dashboard/admin/pengguna");
-  return { success: `Role akun ${userData.user.email || userId} berhasil diubah menjadi ${role === USER_ROLES.user ? "Pengguna" : role === USER_ROLES.admin ? "Admin" : "Super admin"}.` };
+  return { success: `Role akun ${userData.email || userId} berhasil diubah menjadi ${role === USER_ROLES.user ? "Pengguna" : role === USER_ROLES.admin ? "Admin" : "Super admin"}.` };
 }

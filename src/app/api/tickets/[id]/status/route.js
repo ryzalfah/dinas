@@ -1,80 +1,46 @@
+import { headers } from "next/headers";
 import { NextResponse } from "next/server";
-import { createSupabaseAdminClient, isSupabaseAdminConfigured } from "../../../../../lib/supabase/admin";
-import { createClient } from "../../../../../lib/supabase/server";
+import { auth } from "../../../../../lib/auth";
+import { query } from "../../../../../lib/mysql";
+import { expireStaticQrisOrders } from "../../../../../lib/ticket-service";
 
 export const runtime = "nodejs";
 
 export async function GET(request, { params }) {
   const { id } = await params;
-  const supabase = await createClient();
-  const {
-    data: { user },
-    error: authError,
-  } = await supabase.auth.getUser();
-
-  if (authError || !user) {
+  const session = await auth.api.getSession({ headers: await headers() });
+  if (!session?.user) {
     return NextResponse.json({ error: "Silakan masuk untuk melihat status tiket." }, { status: 401 });
   }
-  if (!isSupabaseAdminConfigured()) {
-    return NextResponse.json({ error: "Layanan pesanan belum dikonfigurasi." }, { status: 503 });
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) {
+    return NextResponse.json({ error: "Pesanan tidak ditemukan." }, { status: 404 });
   }
 
-  const adminClient = createSupabaseAdminClient();
-  const paymentColumns = "id, order_id, total_amount, payment_status, provider_transaction_id, provider_payment_type";
-  const { data: order, error: orderError } = await adminClient
-    .from("ticket_orders")
-    .select(
-      process.env.GOPAY_PAYMENT_MODE === "static-notification"
-        ? `${paymentColumns}, payment_expires_at`
-        : paymentColumns
-    )
-    .eq("id", id)
-    .eq("user_id", user.id)
-    .maybeSingle();
-
-  if (orderError) {
-    console.error("Ticket status lookup failed:", orderError.message);
-    return NextResponse.json({ error: "Status tiket gagal dimuat." }, { status: 500 });
-  }
+  let [order] = await query(
+    `SELECT id, order_id, total_amount, payment_status, provider_transaction_id,
+            provider_payment_type, payment_expires_at
+     FROM ticket_orders
+     WHERE id = ? AND user_id = ?
+     LIMIT 1`,
+    [id, session.user.id]
+  );
   if (!order) {
     return NextResponse.json({ error: "Pesanan tidak ditemukan." }, { status: 404 });
   }
 
-  let paymentStatus = order.payment_status;
-  if (
-    paymentStatus === "pending"
-    && order.provider_payment_type === "qris-gopay-static"
-    && order.payment_expires_at
-    && new Date(order.payment_expires_at).getTime() <= Date.now()
-  ) {
-    const updatedAt = new Date().toISOString();
-    const { data: expiredOrder, error: updateError } = await adminClient
-      .from("ticket_orders")
-      .update({ payment_status: "failed", updated_at: updatedAt })
-      .eq("id", order.id)
-      .eq("payment_status", "pending")
-      .eq("provider_payment_type", "qris-gopay-static")
-      .select("payment_status")
-      .maybeSingle();
-    if (updateError) {
-      console.error("Expired static QRIS order could not be updated:", updateError.message);
-      return NextResponse.json({ error: "Status pembayaran gagal disimpan." }, { status: 500 });
-    }
-    if (expiredOrder) {
-      paymentStatus = expiredOrder.payment_status;
-    } else {
-      const { data: latestOrder, error: latestOrderError } = await adminClient
-        .from("ticket_orders")
-        .select("payment_status")
-        .eq("id", order.id)
-        .maybeSingle();
-      if (latestOrderError || !latestOrder) {
-        console.error("Expired static QRIS order status could not be reloaded:", latestOrderError?.message || "Order not found.");
-        return NextResponse.json({ error: "Status pembayaran gagal dimuat." }, { status: 500 });
-      }
-      paymentStatus = latestOrder.payment_status;
+  if (order.provider_payment_type === "qris-gopay-static") {
+    await expireStaticQrisOrders();
+    [order] = await query(
+      `SELECT payment_status
+       FROM ticket_orders
+       WHERE id = ? AND user_id = ?
+       LIMIT 1`,
+      [id, session.user.id]
+    );
+    if (!order) {
+      return NextResponse.json({ error: "Pesanan tidak ditemukan." }, { status: 404 });
     }
   }
 
-  return NextResponse.json({ paymentStatus });
+  return NextResponse.json({ paymentStatus: order.payment_status });
 }
