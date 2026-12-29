@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 Ini adalah proyek [Next.js](https://nextjs.org) yang dibuat menggunakan [`create-next-app`](https://github.com/vercel/next.js/tree/canary/packages/create-next-app).
 
 ## Memulai
@@ -167,3 +168,8 @@ Anda juga dapat melihat [repositori GitHub Next.js](https://github.com/vercel/ne
 Cara termudah untuk men-deploy aplikasi Next.js adalah menggunakan [Platform Vercel](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) dari pembuat Next.js.
 
 Lihat [dokumentasi deployment Next.js](https://nextjs.org/docs/app/building-your-application/deploying) untuk detail lebih lanjut.
+=======
+# dinas
+website dinas kebudayaan dan pariwisata kab. Brebes
+>>>>>>> 19c713aa04565fb1969dee51ac94721f36a5fb52
+# dinas
