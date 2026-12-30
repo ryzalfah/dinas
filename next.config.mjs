@@ -1,5 +1,8 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  experimental: {
+    cpus: 1,
+  },
   images: {
     remotePatterns: [
       {
@@ -17,6 +20,12 @@ const nextConfig = {
   },
   async redirects() {
     return [
+      {
+        source: "/:path*",
+        has: [{ type: "host", value: "jelajahbrebes.my.id" }],
+        destination: "https://www.jelajahbrebes.my.id/:path*",
+        permanent: true,
+      },
       {
         source: '/',
         destination: '/dashboard',

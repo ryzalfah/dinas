@@ -50,6 +50,7 @@ UPDATE `user` SET `role` = 'super_admin' WHERE `email` = 'admin@example.gov';
 
 - Atur variabel dari antarmuka environment aplikasi Node.js di cPanel. Jangan mengunggah `.env.local`.
 - Atur `BETTER_AUTH_URL` dan `NEXT_PUBLIC_SITE_URL` ke origin HTTPS domain produksi.
+- Domain kanonis aplikasi adalah `https://www.jelajahbrebes.my.id`; domain tanpa `www` dialihkan ke domain kanonis.
 - Bila Google OAuth digunakan, tambahkan redirect URI `https://DOMAIN_ANDA/api/auth/callback/google` di Google Cloud Console.
 - Atur `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, dan `SMTP_FROM` untuk email reset kata sandi.
 - Arahkan `UPLOAD_DIR` ke direktori persisten yang dapat ditulis aplikasi dan berada di luar `public_html`. Backup direktori ini bersama database.

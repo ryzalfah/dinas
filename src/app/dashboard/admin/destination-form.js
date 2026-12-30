@@ -19,6 +19,24 @@ function getSavedVehiclePrice(destination, vehicle) {
     : vehicle.defaultPrice;
 }
 
+async function readUploadResponse(response) {
+  const responseText = await response.text();
+  let result;
+  try {
+    result = JSON.parse(responseText);
+  } catch {
+    throw new Error(
+      `Server tidak mengembalikan respons unggahan yang valid (HTTP ${response.status}). Periksa log aplikasi dan batas unggahan hosting.`
+    );
+  }
+  if (!result || typeof result !== "object" || Array.isArray(result)) {
+    throw new Error(
+      `Server tidak mengembalikan respons unggahan yang valid (HTTP ${response.status}).`
+    );
+  }
+  return result;
+}
+
 export default function DestinationForm({ destination = null }) {
   const [state, formAction, isPending] = useActionState(saveDestination, {});
   const [imageUrls, setImageUrls] = useState(
@@ -70,9 +88,14 @@ export default function DestinationForm({ destination = null }) {
           method: "POST",
           body: uploadForm,
         });
-        const result = await response.json();
+        const result = await readUploadResponse(response);
         if (!response.ok) {
-          throw new Error(`Foto "${file.name}" gagal diunggah: ${result.error || "Kesalahan server."}`);
+          throw new Error(
+            `Foto "${file.name}" gagal diunggah: ${result.error || `Kesalahan server (HTTP ${response.status}).`}`
+          );
+        }
+        if (typeof result.url !== "string") {
+          throw new Error(`Foto "${file.name}" gagal diunggah: server tidak memberikan alamat foto.`);
         }
         uploadedUrls.push(result.url);
         newImageUrls.push(result.url);

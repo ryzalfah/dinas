@@ -32,7 +32,16 @@ export async function POST(request) {
     return NextResponse.json({ error: "Silakan masuk untuk mengunggah foto." }, { status: 401 });
   }
 
-  const formData = await request.formData();
+  let formData;
+  try {
+    formData = await request.formData();
+  } catch (error) {
+    console.error("Image upload request parsing failed:", error instanceof Error ? error.message : "Unknown request error.");
+    return NextResponse.json(
+      { error: "Data unggahan tidak dapat dibaca. Periksa format dan batas ukuran unggahan server." },
+      { status: 400 }
+    );
+  }
   const kind = formData.get("kind");
   const file = formData.get("file");
   if (!["avatar", "destination"].includes(kind) || !(file instanceof File)) {

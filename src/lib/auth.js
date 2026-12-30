@@ -9,6 +9,14 @@ if (!baseURL) {
   throw new Error("Atur BETTER_AUTH_URL atau NEXT_PUBLIC_SITE_URL pada environment server.");
 }
 
+const baseUrl = new URL(baseURL);
+const trustedOrigins = [baseUrl.origin];
+if (baseUrl.hostname.startsWith("www.")) {
+  const nonWwwUrl = new URL(baseUrl);
+  nonWwwUrl.hostname = baseUrl.hostname.slice(4);
+  trustedOrigins.push(nonWwwUrl.origin);
+}
+
 const googleProvider = process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET
   ? {
       google: {
@@ -23,7 +31,7 @@ export const auth = betterAuth({
   baseURL,
   secret: process.env.BETTER_AUTH_SECRET,
   database: getMysqlPool(),
-  trustedOrigins: [baseURL],
+  trustedOrigins,
   emailAndPassword: {
     enabled: true,
     sendResetPassword: async ({ user, url }) => {
